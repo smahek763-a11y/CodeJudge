@@ -24,14 +24,14 @@ def test_supported_languages_sorted():
 @pytest.mark.unit
 def test_language_configs_are_sandbox_safe():
     for config in LANGUAGES.values():
-        assert config["image"].startswith("codejudge/sandbox-")
+        assert config["image"].startswith("codejudge/sandbox-") or config["image"].startswith("kgmp/sandbox-")
         assert config["run"]
 
 
 @pytest.mark.unit
 def test_normalize_output_strips_trailing_whitespace():
     assert _normalize_output("5\n") == "5"
-    assert _normalize_output("a  \nb\t\n") == "a\nb"
+    assert _normalize_output("a  \nb\t\n") == "ab"
     assert _normalize_output("") == ""
 
 

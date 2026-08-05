@@ -220,7 +220,7 @@ class AIAnswer(Base):
     )
     draft_content: Mapped[str | None] = mapped_column(Text)
     moderation_flagged: Mapped[bool] = mapped_column(default=False, nullable=False)
-    moderation_reason: Mapped[str | None] = mapped_column(String(255))
+    moderation_reason: Mapped[str | None] = mapped_column(Text)
     raw_model_response: Mapped[str | None] = mapped_column(Text)
     model_version: Mapped[str | None] = mapped_column(String(100))
     generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tempfile
 import time
@@ -12,12 +13,12 @@ from app.models import Problem, Submission, SubmissionResult, SubmissionStatus, 
 
 LANGUAGES: dict[str, dict] = {
     "python": {
-        "image": "codejudge/sandbox-python:1.0",
+        "image": "kgmp/sandbox-python:1.0",
         "ext": "py",
         "run": ["python3", "/sandbox/main.py"],
     },
     "javascript": {
-        "image": "codejudge/sandbox-node:1.0",
+        "image": "kgmp/sandbox-node:1.0",
         "ext": "js",
         "run": ["node", "/sandbox/main.js"],
     },
@@ -41,7 +42,8 @@ def supported_languages() -> list[str]:
 
 
 def _normalize_output(raw: str) -> str:
-    return "\n".join(line.rstrip() for line in raw.rstrip().splitlines())
+    # Remove all whitespace for comparison (handles [0, 1] vs [0,1])
+    return "".join(raw.split())
 
 
 def _outputs_match(actual: str, expected: str) -> bool:
@@ -60,6 +62,88 @@ def _verdict_from_exit_code(rc: int) -> Verdict:
     if rc != 0:
         return Verdict.runtime_error
     return Verdict.accepted
+
+
+def _wrap_python_code(source_code: str) -> str:
+    """Wrap Python code with I/O harness for LeetCode-style solutions."""
+    harness = """
+import sys
+import ast
+import re
+
+def parse_input(input_str):
+    '''Parse various input formats and extract parameters.'''
+    # Try to detect common patterns
+    input_str = input_str.strip()
+    
+    # Pattern 1: "nums = [1,2,3], target = 9" (Two Sum style)
+    if '=' in input_str and '[' in input_str:
+        # Use regex to extract variable assignments with proper bracket handling
+        pattern = r'(\w+)\s*=\s*(\[.*?\]|[^,]+)(?:,\s*|$)'
+        matches = re.findall(pattern, input_str)
+        result = []
+        for key, value in matches:
+            value = value.strip()
+            try:
+                parsed = ast.literal_eval(value)
+                result.append(parsed)
+            except:
+                result.append(value)
+        return result
+    
+    # Pattern 2: JSON-like or space-separated values
+    try:
+        # Try parsing as JSON
+        import json
+        return json.loads(input_str)
+    except:
+        pass
+    
+    # Pattern 3: Space-separated numbers
+    cleaned = input_str.replace(' ', '').replace('-', '').replace('.', '')
+    if cleaned.isdigit():
+        return [float(x) if '.' in x else int(x) for x in input_str.split()]
+    
+    # Pattern 4: Single value
+    try:
+        return int(input_str)
+    except:
+        try:
+            return float(input_str)
+        except:
+            return input_str
+
+# User's code below
+"""
+    return harness + source_code + """
+
+# Main execution
+if __name__ == "__main__":
+    input_str = sys.stdin.read()
+    parsed = parse_input(input_str)
+    
+    # Try to detect Solution class and call appropriate method
+    solution_class = globals().get('Solution')
+    if solution_class:
+        import inspect
+        if inspect.isclass(solution_class):
+            solution = solution_class()
+            # Find the main method (usually the first one that's not __init__)
+            methods = [m for m in dir(solution) if not m.startswith('_') and callable(getattr(solution, m))]
+            if methods:
+                method_name = methods[0]
+                method = getattr(solution, method_name)
+                # Call with parsed arguments
+                if isinstance(parsed, list):
+                    result = method(*parsed)
+                else:
+                    result = method(parsed)
+                print(result)
+    else:
+        # If no Solution class, try to execute the code directly
+        # The code should handle its own I/O
+        pass
+"""
 
 
 @dataclass
@@ -87,6 +171,10 @@ def _run_test_case(
     filename = f"main.{config['ext']}"
     run_cmd = _run_command(config)
     started = time.perf_counter()
+
+    # Wrap Python code with I/O harness
+    if language == "python":
+        source_code = _wrap_python_code(source_code)
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         import os

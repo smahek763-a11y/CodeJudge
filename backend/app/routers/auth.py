@@ -30,7 +30,7 @@ def signup(
         email=payload.email.lower(),
         password_hash=hash_password(payload.password),
         full_name=payload.full_name,
-        role=UserRole.student,
+        role=payload.role,
     )
     db.add(user)
     db.commit()

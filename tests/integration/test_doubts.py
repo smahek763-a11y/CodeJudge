@@ -137,6 +137,18 @@ def test_get_answer_approved_visible_to_student(client, student_headers, db, stu
 
 
 @pytest.mark.integration
+def test_get_answer_large_content(client, student_headers, db, student_user):
+    from app.models import AnswerStatus
+
+    large_draft = "A" * 10000
+    doubt = make_doubt(db, student_id=student_user.id)
+    make_ai_answer(db, doubt_id=doubt.id, status=AnswerStatus.approved, draft_content=large_draft)
+    data = get_json(client.get(f"/api/doubts/{doubt.id}/answer", headers=student_headers), 200)
+    assert data["draft_content"] == large_draft
+    assert len(data["draft_content"]) == 10000
+
+
+@pytest.mark.integration
 def test_get_answer_visible_to_teacher_even_pending(client, teacher_headers, db, student_user):
     doubt = make_doubt(db, student_id=student_user.id)
     make_ai_answer(db, doubt_id=doubt.id, draft_content="teacher draft")

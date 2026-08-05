@@ -112,3 +112,57 @@ def test_build_prompt_ignores_db_errors():
     db = SimpleNamespace(scalars=lambda stmt: (_ for _ in ()).throw(RuntimeError("boom")))
     prompt = _build_prompt(source, None, db=db, teacher_note=None)
     assert "SIMILAR EXISTING DOUBTS" not in prompt
+
+
+@pytest.mark.unit
+def test_generate_ai_answer_sync_fallback_on_provider_error(monkeypatch):
+    """Verify generate_ai_answer_sync writes fallback draft when _call_provider raises exception."""
+    from types import SimpleNamespace
+    import app.services.ai_answer as ai_answer_module
+    from app.models import AnswerStatus
+
+    fake_answer = SimpleNamespace(
+        doubt_id=42,
+        status=AnswerStatus.pending_review,
+        draft_content=None,
+        moderation_flagged=False,
+        moderation_reason=None,
+        raw_model_response=None,
+        model_version=None,
+        generated_at=None,
+    )
+    fake_doubt = SimpleNamespace(id=42, title="T", description="D", related_problem_id=None, code_snippet=None)
+
+    class FakeSession:
+        def scalar(self, stmt):
+            return fake_answer
+
+        def get(self, model, pk):
+            if pk == 42:
+                return fake_doubt
+            return None
+
+        def rollback(self):
+            pass
+
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ai_answer_module, "SessionLocal", lambda: FakeSession())
+
+    def failing_call_provider(system, prompt):
+        raise RuntimeError("Provider connection failed")
+
+    monkeypatch.setattr(ai_answer_module, "_call_provider", failing_call_provider)
+
+    ai_answer_module.generate_ai_answer_sync(42)
+
+    assert fake_answer.status == AnswerStatus.pending_review
+    assert fake_answer.model_version == "fallback"
+    assert fake_answer.draft_content is not None
+    assert "AI could not generate an answer because every configured provider failed" in fake_answer.draft_content
+    assert "Provider connection failed" in fake_answer.draft_content
+

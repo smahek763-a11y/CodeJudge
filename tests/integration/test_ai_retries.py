@@ -37,6 +37,7 @@ def test_generate_answer_retries_then_succeeds(client, db, student_user, mock_ga
 
 
 @pytest.mark.integration
+@pytest.mark.integration
 def test_generate_answer_records_failure(client, db, student_user, mock_gateway):
     from app.services.llm_gateway import LLMGatewayError
 
@@ -57,8 +58,89 @@ def test_generate_answer_records_failure(client, db, student_user, mock_gateway)
     db.expire_all()
     answer = db.scalar(select(AIAnswer).where(AIAnswer.doubt_id == doubt.id))
     assert answer.status == AnswerStatus.pending_review
-    assert answer.model_version == "error"
+    assert answer.model_version == "fallback"
     assert "generation failed" in answer.raw_model_response
+    assert answer.draft_content is not None
+    assert "AI could not generate an answer because every configured provider failed" in answer.draft_content
+
+
+@pytest.mark.integration
+def test_generate_answer_gemini_failure_failover_to_groq(client, db, student_user, mock_gateway):
+    """Test that if Gemini fails, failover continues through provider attempts until success."""
+    from tests.fixtures.app import make_completion_result
+    from app.services.llm_gateway import LLMGatewayError
+
+    mock_gateway["available"] = 1
+    # Gemini fails on attempt 1, Groq succeeds on attempt 2
+    mock_gateway["errors"] = [LLMGatewayError("Gemini rate limit 429")]
+    mock_gateway["results"] = [make_completion_result("Groq response", model="mock/groq#0")]
+
+    doubt = make_doubt(db, student_id=student_user.id)
+    make_ai_answer(db, doubt_id=doubt.id, draft_content=None)
+    run_job("generate_answer", doubt.id, redis=FakeQueueRedis())
+
+    from app.models import AIAnswer
+    from sqlalchemy import select
+
+    db.expire_all()
+    answer = db.scalar(select(AIAnswer).where(AIAnswer.doubt_id == doubt.id))
+    assert answer.status == AnswerStatus.pending_review
+    assert answer.draft_content == "Groq response"
+    assert answer.model_version == "mock/groq#0"
+
+
+@pytest.mark.integration
+def test_generate_answer_groq_failure_failover_to_gemini(client, db, student_user, mock_gateway):
+    """Test that if Groq fails after initial attempt, failover continues until success."""
+    from tests.fixtures.app import make_completion_result
+    from app.services.llm_gateway import LLMGatewayError
+
+    mock_gateway["available"] = 1
+    mock_gateway["errors"] = [LLMGatewayError("Groq service unavailable 503")]
+    mock_gateway["results"] = [make_completion_result("Gemini response", model="mock/gemini#1")]
+
+    doubt = make_doubt(db, student_id=student_user.id)
+    make_ai_answer(db, doubt_id=doubt.id, draft_content=None)
+    run_job("generate_answer", doubt.id, redis=FakeQueueRedis())
+
+    from app.models import AIAnswer
+    from sqlalchemy import select
+
+    db.expire_all()
+    answer = db.scalar(select(AIAnswer).where(AIAnswer.doubt_id == doubt.id))
+    assert answer.status == AnswerStatus.pending_review
+    assert answer.draft_content == "Gemini response"
+    assert answer.model_version == "mock/gemini#1"
+
+
+@pytest.mark.integration
+def test_generate_answer_all_providers_fail_creates_fallback_draft(client, db, student_user, mock_gateway):
+    """Test that when all provider attempts fail, a teacher-visible fallback draft is stored."""
+    from app.services.llm_gateway import LLMGatewayError
+
+    mock_gateway["available"] = 1
+    mock_gateway["errors"] = [
+        LLMGatewayError("Gemini failed"),
+        LLMGatewayError("Groq failed"),
+        LLMGatewayError("All backends exhausted"),
+    ]
+
+    doubt = make_doubt(db, student_id=student_user.id)
+    make_ai_answer(db, doubt_id=doubt.id, draft_content=None)
+    run_job("generate_answer", doubt.id, redis=FakeQueueRedis())
+
+    from app.models import AIAnswer
+    from sqlalchemy import select
+
+    db.expire_all()
+    answer = db.scalar(select(AIAnswer).where(AIAnswer.doubt_id == doubt.id))
+    assert answer.status == AnswerStatus.pending_review
+    assert answer.model_version == "fallback"
+    assert "AI could not generate an answer because every configured provider failed" in answer.draft_content
+    assert "Error:" in answer.draft_content
+    assert "A teacher should review and answer this doubt manually" in answer.draft_content
+    assert answer.draft_content != ""
+    assert answer.draft_content is not None
 
 
 @pytest.mark.integration
@@ -204,9 +286,10 @@ def test_generate_answer_propagates_timeout(client, db, student_user, mock_gatew
 
     db.expire_all()
     answer = db.scalar(select(AIAnswer).where(AIAnswer.doubt_id == doubt.id))
-    assert answer.model_version == "error"
+    assert answer.model_version == "fallback"
     assert "generation failed" in answer.raw_model_response
-    assert answer.draft_content is None
+    assert answer.draft_content is not None
+    assert "AI could not generate an answer because every configured provider failed" in answer.draft_content
 
 
 @pytest.mark.integration

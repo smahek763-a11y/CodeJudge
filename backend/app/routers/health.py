@@ -3,7 +3,6 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.deps import DbDep
-from app.jobs.client import enqueue_job
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -34,9 +33,3 @@ def health(db: DbDep) -> dict:
             detail=checks,
         )
     return {"status": "ok", **checks}
-
-
-@router.post("/dev/trigger-dummy", status_code=status.HTTP_202_ACCEPTED)
-async def trigger_dummy() -> dict:
-    job = await enqueue_job("dummy_job", "from-api")
-    return {"job_id": str(job)}

@@ -26,8 +26,8 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     loadUser()
     const onUnauthorized = () => setUser(null)
-    window.addEventListener('kgmp:unauthorized', onUnauthorized)
-    return () => window.removeEventListener('kgmp:unauthorized', onUnauthorized)
+    window.addEventListener('codejudge:unauthorized', onUnauthorized)
+    return () => window.removeEventListener('codejudge:unauthorized', onUnauthorized)
   }, [loadUser])
 
   const login = async (username, password) => {

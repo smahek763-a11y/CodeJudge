@@ -12,12 +12,12 @@ from app.models import Problem, Submission, SubmissionResult, SubmissionStatus, 
 
 LANGUAGES: dict[str, dict] = {
     "python": {
-        "image": "kgmp/sandbox-python:1.0",
+        "image": "codejudge/sandbox-python:1.0",
         "ext": "py",
         "run": ["python3", "/sandbox/main.py"],
     },
     "javascript": {
-        "image": "kgmp/sandbox-node:1.0",
+        "image": "codejudge/sandbox-node:1.0",
         "ext": "js",
         "run": ["node", "/sandbox/main.js"],
     },
@@ -192,7 +192,7 @@ def grade_submission_sync(submission_id: int) -> None:
                     submission.language,
                     submission.source_code,
                     test_case,
-                    container_name=f"kgmp-sandbox-{submission.id}-{test_case.id}",
+                    container_name=f"codejudge-sandbox-{submission.id}-{test_case.id}",
                 )
             except Exception:
                 result = CaseResult(

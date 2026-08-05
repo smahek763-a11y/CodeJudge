@@ -27,7 +27,7 @@ export default function Login() {
   return (
     <div className="auth-wrap">
       <form className="card auth-card" onSubmit={submit}>
-        <h1>KGMP Judge</h1>
+        <h1>CodeJudge</h1>
         <p className="muted">Sign in to submit code and view feedback.</p>
         <label>Email</label>
         <input value={username} onChange={(e) => setUsername(e.target.value)} type="email" required />

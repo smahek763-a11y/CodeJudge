@@ -2,12 +2,12 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+psycopg2://kgmp:kgmp@localhost:5432/kgmp"
+    database_url: str = "postgresql+psycopg2://codejudge:codejudge@localhost:5432/codejudge"
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = "dev-only-secret-change-in-production"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440
-    app_name: str = "KGMP API"
+    app_name: str = "CodeJudge API"
 
     time_limit_seconds: float = 2.0
     memory_limit_mb: int = 256

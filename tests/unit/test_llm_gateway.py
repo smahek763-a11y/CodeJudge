@@ -1,9 +1,11 @@
 """Unit tests for the LLM gateway (app.services.llm_gateway).
 
-All provider calls are mocked; no real API keys or network traffic are used.
+All provider calls go through the injected fake ``litellm`` module; no real
+API keys or network traffic are used.
 """
 
 import importlib
+import json
 import threading
 import time as time_module
 
@@ -14,40 +16,11 @@ from app.services.llm_gateway import (
     LLMGatewayError,
     LLMTimeoutError,
 )
+from tests.mocks.providers import FakeHttpError, FakeResponse, FakeUsage
 
 gw = importlib.import_module("app.services.llm_gateway.gateway")
 
 MESSAGES = [{"role": "user", "content": "hello"}]
-
-
-class FakeMsg:
-    def __init__(self, content):
-        self.content = content
-
-
-class FakeChoice:
-    def __init__(self, content):
-        self.message = FakeMsg(content)
-
-
-class FakeUsage:
-    def __init__(self, prompt=10, completion=20):
-        self.prompt_tokens = prompt
-        self.completion_tokens = completion
-        self.total_tokens = prompt + completion
-
-
-class FakeResponse:
-    def __init__(self, content="ok", usage=None):
-        self.choices = [FakeChoice(content)]
-        self.usage = usage if usage is not None else FakeUsage()
-
-
-class FakeHttpError(Exception):
-    def __init__(self, message, status_code=None, retry_after=None):
-        super().__init__(message)
-        self.status_code = status_code
-        self.retry_after = retry_after
 
 
 class FakeClock:
@@ -105,20 +78,19 @@ def completion(monkeypatch):
 
 def make_gateway(gemini=(), groq=(), env=None):
     if env is not None:
+        env.pop("GEMINI_API_KEY", None)
+        env.pop("GROQ_API_KEY", None)
+        for index in range(1, 20):
+            env.pop(f"GEMINI_API_KEY{index}", None)
+            env.pop(f"GROQ_API_KEY{index}", None)
         if gemini:
             env["GEMINI_API_KEY"] = gemini[0]
-        else:
-            env.pop("GEMINI_API_KEY", None)
-        for i, key in enumerate(gemini):
-            if i > 0:
-                env[f"GEMINI_API_KEY{i}"] = key
+        for index, key in enumerate(gemini[1:], start=1):
+            env[f"GEMINI_API_KEY{index}"] = key
         if groq:
             env["GROQ_API_KEY"] = groq[0]
-        else:
-            env.pop("GROQ_API_KEY", None)
-        for i, key in enumerate(groq):
-            if i > 0:
-                env[f"GROQ_API_KEY{i}"] = key
+        for index, key in enumerate(groq[1:], start=1):
+            env[f"GROQ_API_KEY{index}"] = key
     return LLMGateway()
 
 
@@ -217,11 +189,155 @@ def test_non_retryable_401_opens_breaker_but_fails_over(env, completion):
 # ---------------------------------------------------------------- retryable
 @pytest.mark.parametrize(
     "status,expected",
-    [(429, True), (500, True), (502, True), (503, True), (504, True),
-     (400, False), (401, False), (403, False), (404, False), (None, True)],
+    [
+        (429, True), (500, True), (502, True), (503, True), (504, True),
+        (400, False), (401, False), (403, False), (404, False), (None, True),
+    ],
 )
 def test_retryable_status_classification(status, expected):
     assert gw._is_retryable(status) is expected
+
+
+# ---------------------------------------------------- pure helper functions
+def test_status_code_extracted_from_message():
+    class WeirdError(Exception):
+        pass
+
+    assert gw._status_code(WeirdError("rate limit hit 429 quota")) == 429
+    assert gw._status_code(WeirdError("no status here")) is None
+    assert gw._status_code(FakeHttpError("x", status_code=403)) == 403
+
+
+def test_classify_timeout_variants():
+    assert gw._classify_timeout(TimeoutError("boom")) == "network"
+    assert gw._classify_timeout(ValueError("connection timed out")) == "network"
+    assert gw._classify_timeout(ValueError("gateway request timed out")) == "gateway"
+    assert gw._classify_timeout(ValueError("provider request timed out")) == "provider"
+    assert gw._classify_timeout(ValueError("not a timeout")) is None
+
+
+def test_backoff_caps_at_max():
+    assert gw._backoff_seconds(0) == 0.0
+    assert gw._backoff_seconds(1) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._backoff_seconds(100) == gw.COOLDOWN_MAX_SECONDS
+
+
+def test_avg_latency_zero_when_no_success():
+    health = gw.HealthStats()
+    assert health.avg_latency_ms() == 0.0
+
+
+class _BodyErr(Exception):
+    def __init__(self, body=None, response=None):
+        super().__init__("boom")
+        self.body = body
+        self.response = response
+
+
+class _RespText:
+    def __init__(self, text):
+        self.text = text
+
+
+def test_retry_after_parsing():
+    assert gw._retry_after(FakeHttpError("x", retry_after=45)) == 45.0
+    assert gw._retry_after(FakeHttpError("x", retry_after=0)) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._retry_after(FakeHttpError("x", retry_after="oops")) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._retry_after(ValueError("rate limited, retry in 12s")) == 12.0
+    assert gw._retry_after(ValueError("retry in NaN s")) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._retry_after(ValueError("nothing here")) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._retry_after(FakeHttpError("x", retry_after=999999)) == gw.COOLDOWN_MAX_SECONDS
+
+
+def test_extract_body_handles_json_truncation_and_response():
+    err = _BodyErr(body={"detail": "bad"})
+    assert gw._extract_body(err) == '{"detail": "bad"}'
+
+    class _Unserializable:
+        pass
+
+    err2 = _BodyErr(body=_Unserializable())
+    assert gw._extract_body(err2) == json.dumps(str(err2.body))
+    err3 = _BodyErr(body=None, response=_RespText("raw response"))
+    assert gw._extract_body(err3) == "raw response"
+    err4 = _BodyErr(body="x" * 3000)
+    assert len(gw._extract_body(err4)) == 2000
+    assert gw._extract_body(ValueError("no attrs")) is None
+
+
+def test_extract_content_supports_list_and_empty():
+    assert gw._extract_content(FakeResponse(content="plain")) == "plain"
+    assert gw._extract_content(FakeResponse(content=["a", {"text": "b"}])) == "ab"
+    assert gw._extract_content(FakeResponse(content=123)) == "123"
+    assert gw._extract_content(object()) == ""
+    assert gw._extract_content(FakeResponse(content=[])) == ""
+
+
+def test_normalize_groq_model_strips_prefixes():
+    assert gw._normalize_groq_model("  llama-3.3-70b ") == "llama-3.3-70b"
+    assert gw._normalize_groq_model("groq:llama-3.3") == "llama-3.3"
+    assert gw._normalize_groq_model("GROQ/llama-3.3") == "llama-3.3"
+
+
+def test_avg_latency_with_successes():
+    health = gw.HealthStats(success_count=3, total_latency_ms=124.6)
+    assert health.avg_latency_ms() == 41.5
+
+
+def test_retry_after_regex_parse_failure_falls_back():
+    assert gw._retry_after(ValueError("rate limited, retry in NaN s")) == gw.COOLDOWN_BASE_SECONDS
+    assert gw._retry_after(ValueError("rate limited, retry in 1..2s")) == gw.COOLDOWN_BASE_SECONDS
+
+
+def test_extract_body_json_dump_failure_falls_back_to_str():
+    err = _BodyErr(body={(1, 2): "x"})  # tuple key cannot be JSON-serialised
+    assert gw._extract_body(err) == str(err.body)
+
+
+def test_extract_usage_none_returns_empty():
+    usage = gw._extract_usage(None)
+    assert usage.total_tokens == 0
+
+
+def test_extract_content_object_part_with_text():
+    class _Part:
+        def __init__(self, text):
+            self.text = text
+
+    assert gw._extract_content(FakeResponse(content=[_Part("hello"), "world"])) == "helloworld"
+
+
+def test_candidates_returns_endpoints(env):
+    g = make_gateway(gemini=("g0",), groq=("q0",), env=env)
+    assert len(g.candidates()) == 2
+
+
+def test_complete_json_mode_sets_response_format(env, completion):
+    g = make_gateway(gemini=("g0",), groq=(), env=env)
+    g.complete(MESSAGES, json_mode=True)
+    assert completion["calls"][0]["response_format"] == {"type": "json_object"}
+
+
+def test_complete_raises_when_litellm_missing(env, monkeypatch):
+    monkeypatch.setattr(gw, "LITELLM_AVAILABLE", False)
+    g = make_gateway(gemini=("g0",), groq=(), env=env)
+    with pytest.raises(LLMGatewayError, match="litellm is not installed"):
+        g.complete(MESSAGES)
+
+
+def test_safe_log_swallows_all_failures(env, completion, monkeypatch):
+    g = make_gateway(gemini=("g0",), groq=(), env=env)
+
+    def broken_log_event(*args, **kwargs):
+        raise RuntimeError("log_event down")
+
+    def broken_logger_log(*args, **kwargs):
+        raise RuntimeError("logger.log down")
+
+    monkeypatch.setattr(gw, "log_event", broken_log_event)
+    monkeypatch.setattr(gw.logger, "log", broken_logger_log)
+    result = g.complete(MESSAGES)  # must not raise despite both log paths failing
+    assert result.content == "ok"
 
 
 # -------------------------------------------------------------- all failing

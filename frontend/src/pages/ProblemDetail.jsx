@@ -174,9 +174,9 @@ export default function ProblemDetail() {
           <Editor
             height="380px"
             language={language === 'javascript' ? 'javascript' : 'python'}
-            theme="kgmp-dark"
+            theme="codejudge-dark"
             beforeMount={(monaco) => {
-              monaco.editor.defineTheme('kgmp-dark', {
+              monaco.editor.defineTheme('codejudge-dark', {
                 base: 'vs-dark',
                 inherit: true,
                 rules: [],

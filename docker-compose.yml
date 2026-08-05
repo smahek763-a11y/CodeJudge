@@ -1,24 +1,24 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: kgmp-postgres
+    container_name: codejudge-postgres
     environment:
-      POSTGRES_USER: kgmp
-      POSTGRES_PASSWORD: kgmp
-      POSTGRES_DB: kgmp
+      POSTGRES_USER: codejudge
+      POSTGRES_PASSWORD: codejudge
+      POSTGRES_DB: codejudge
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kgmp -d kgmp"]
+      test: ["CMD-SHELL", "pg_isready -U codejudge -d codejudge"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   redis:
     image: redis:7-alpine
-    container_name: kgmp-redis
+    container_name: codejudge-redis
     ports:
       - "6379:6379"
     healthcheck:

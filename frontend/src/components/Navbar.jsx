@@ -6,7 +6,7 @@ export default function Navbar() {
   return (
     <nav className="navbar">
       <Link to="/" className="brand">
-        KGMP Judge
+        CodeJudge
       </Link>
       <div className="nav-links">
         <Link to="/">Problems</Link>

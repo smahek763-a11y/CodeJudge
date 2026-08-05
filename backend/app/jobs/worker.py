@@ -12,10 +12,6 @@ from app.services.grading import grade_submission_sync
 logger = get_logger("worker")
 
 
-async def dummy_job(ctx: dict, message: str) -> str:
-    return f"processed: {message}"
-
-
 async def grade_submission(ctx: dict, submission_id: int) -> str:
     loop = asyncio.get_running_loop()
     log_event(logger, logging.INFO, "job_started", job="grade_submission", submission_id=submission_id)
@@ -61,7 +57,7 @@ async def generate_answer(ctx: dict, doubt_id: int, teacher_note: str | None = N
 
 
 class WorkerSettings:
-    functions = [dummy_job, grade_submission, generate_feedback, generate_answer]
+    functions = [grade_submission, generate_feedback, generate_answer]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     use_uvloop = False
     job_timeout = 300

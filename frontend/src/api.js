@@ -1,4 +1,4 @@
-const TOKEN_KEY = 'kgmp_token'
+const TOKEN_KEY = 'codejudge_token'
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -18,7 +18,7 @@ export async function api(path, options = {}) {
 
   if (res.status === 401) {
     setToken(null)
-    window.dispatchEvent(new Event('kgmp:unauthorized'))
+    window.dispatchEvent(new Event('codejudge:unauthorized'))
   }
 
   if (!res.ok) {

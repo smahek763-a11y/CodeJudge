@@ -7,10 +7,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
-LOG_FILE = os.environ.get("KGMP_LOG_FILE", str(LOG_DIR / "kgmp.log"))
-LOG_MAX_BYTES = int(os.environ.get("KGMP_LOG_MAX_BYTES", 5 * 1024 * 1024))
-LOG_BACKUP_COUNT = int(os.environ.get("KGMP_LOG_BACKUP_COUNT", 5))
-LOG_LEVEL = os.environ.get("KGMP_LOG_LEVEL", "INFO")
+LOG_FILE = os.environ.get("CODEJUDGE_LOG_FILE", str(LOG_DIR / "codejudge.log"))
+LOG_MAX_BYTES = int(os.environ.get("CODEJUDGE_LOG_MAX_BYTES", 5 * 1024 * 1024))
+LOG_BACKUP_COUNT = int(os.environ.get("CODEJUDGE_LOG_BACKUP_COUNT", 5))
+LOG_LEVEL = os.environ.get("CODEJUDGE_LOG_LEVEL", "INFO")
 
 
 class JsonFormatter(logging.Formatter):
@@ -69,7 +69,7 @@ def _build_handlers() -> list[logging.Handler]:
 
 
 def _configure() -> None:
-    root = logging.getLogger("kgmp")
+    root = logging.getLogger("codejudge")
     root.setLevel(getattr(logging, LOG_LEVEL.upper(), logging.INFO))
     root.handlers[:] = _build_handlers()
     root.propagate = False
@@ -79,9 +79,9 @@ _configure()
 
 
 def get_logger(name: str) -> logging.Logger:
-    logger = logging.getLogger(f"kgmp.{name}")
+    logger = logging.getLogger(f"codejudge.{name}")
     logger.propagate = False
-    logger.handlers[:] = list(logging.getLogger("kgmp").handlers)
+    logger.handlers[:] = list(logging.getLogger("codejudge").handlers)
     return logger
 
 
